@@ -65,11 +65,10 @@ function ServiceRow({ service, index, rowVariants }) {
               transformStyle: 'preserve-3d',
             }
         }
-        className={`py-10 sm:py-12 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 xl:gap-12 items-start group px-5 sm:px-8 -mx-5 sm:-mx-8 rounded-sm transition-all duration-300 will-change-transform relative ${
-          isHovered
+        className={`py-10 sm:py-12 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 xl:gap-12 items-start group px-5 sm:px-8 -mx-5 sm:-mx-8 rounded-sm transition-all duration-300 will-change-transform relative ${isHovered
             ? 'bg-[#0E1333] border-l-2 border-[#FFAA00] shadow-[0_16px_36px_rgba(0,0,0,0.55),0_0_24px_rgba(255,170,0,0.12)]'
             : 'border-l-2 border-transparent'
-        }`}
+          }`}
       >
         {/* Timeline Razor Cut Splice Highlight on Hover */}
         {isHovered && (

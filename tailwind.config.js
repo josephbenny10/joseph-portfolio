@@ -19,6 +19,9 @@ export default {
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
         display: ['"Barlow Condensed"', '"Plus Jakarta Sans"', 'sans-serif'],
+        archivo: ['"Archivo Black"', 'sans-serif'],
+        manrope: ['"Manrope"', 'system-ui', '-apple-system', 'sans-serif'],
+        plex: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         condensed: ['"Barlow Condensed"', 'sans-serif'],
         grotesk: ['"Space Grotesk"', 'sans-serif'],
         wosker: ['"Wosker Demo"', '"Barlow Condensed"', 'sans-serif'],
