@@ -9,7 +9,7 @@ export const profile = {
   availabilityDetail: "Available for Freelance Collaborations",
   instagramHandle: "@s_eph_",
   instagramUrl: "https://www.instagram.com/s_eph_/",
-  email: "josephbenny1810@gmail.com",
+  email: "sephjo1810@gmail.com",
   intro: "Video editor crafting cinematic film edits and short-form reels with a focus on rhythm, atmosphere, and emotional pacing.",
   bio: "I am a video editor based in Kerala, India, passionate about cinema and visual storytelling. I specialize in film edits, scene studies, and short-form cinematic reels that I share on Instagram.\n\nUsing DaVinci Resolve as my primary creative tool, I explore how pacing, music synchronicity, and intentional cut choices can reframe a scene's emotional weight.",
 }
