@@ -134,6 +134,8 @@ function SceneOrchestrator({
   onActiveIndexChange,
   viewMode,
   playbackPhase,
+  launchMode = 'disc',
+  sideCasesRotateOnly = false,
   onLaunchComplete,
   onReturnComplete,
   blackoutRef,
@@ -344,6 +346,26 @@ function SceneOrchestrator({
         activeTweenRef.current = null
       }
 
+      if (launchMode === 'direct') {
+        discLaunchRef.current = { active: false, orientBlend: 0, approach: 0, spinZ: 0 }
+        if (blackoutRef?.current) {
+          playbackTimelineRef.current = gsap.to(blackoutRef.current, {
+            opacity: 1,
+            duration: reducedMotion ? 0.12 : 0.18,
+            ease: 'power2.inOut',
+            onComplete: () => {
+              playbackTimelineRef.current = null
+              onLaunchComplete?.()
+            },
+          })
+        } else {
+          onLaunchComplete?.()
+        }
+        return () => {
+          if (playbackTimelineRef.current) playbackTimelineRef.current.kill()
+        }
+      }
+
       savedInspectPoseRef.current = {
         camPos: camera.position.clone(),
         target: controls ? controls.target.clone() : new THREE.Vector3(...DISC_INSPECT_POSITION),
@@ -419,6 +441,26 @@ function SceneOrchestrator({
 
       playbackTimelineRef.current = tl
     } else if (playbackPhase === 'returning') {
+      if (launchMode === 'direct') {
+        discLaunchRef.current = { active: false, orientBlend: 0, approach: 0, spinZ: 0 }
+        if (blackoutRef?.current) {
+          playbackTimelineRef.current = gsap.to(blackoutRef.current, {
+            opacity: 0,
+            duration: reducedMotion ? 0.12 : 0.24,
+            ease: 'power2.out',
+            onComplete: () => {
+              playbackTimelineRef.current = null
+              onReturnComplete?.()
+            },
+          })
+        } else {
+          onReturnComplete?.()
+        }
+        return () => {
+          if (playbackTimelineRef.current) playbackTimelineRef.current.kill()
+        }
+      }
+
       if (savedInspectPoseRef.current) {
         camera.position.copy(savedInspectPoseRef.current.camPos)
         if (controls) {
@@ -434,7 +476,10 @@ function SceneOrchestrator({
             opacity: 0,
             duration: 0.2,
             ease: 'power2.out',
-            onComplete: () => onReturnComplete?.(),
+            onComplete: () => {
+              playbackTimelineRef.current = null
+              onReturnComplete?.()
+            },
           })
         } else {
           onReturnComplete?.()
@@ -507,7 +552,7 @@ function SceneOrchestrator({
         playbackTimelineRef.current = null
       }
     }
-  }, [playbackPhase, reducedMotion, camera, blackoutRef, onLaunchComplete, onReturnComplete])
+  }, [playbackPhase, launchMode, reducedMotion, camera, blackoutRef, onLaunchComplete, onReturnComplete])
 
   const getCollectionMargins = useCallback(
     (viewportSize) => {
@@ -523,7 +568,7 @@ function SceneOrchestrator({
           : isMobileW
             ? Math.min(205, Math.max(152, Math.round(h * 0.23)))
             : Math.min(268, Math.max(185, Math.round(h * 0.27))),
-        bottomPx: isCompactH ? 105 : isMobileW ? 148 : 152,
+        bottomPx: isCompactH ? 128 : isMobileW ? 196 : 196,
         sidePx: isMobileW ? 26 : 64,
       }
     },
@@ -668,7 +713,7 @@ function SceneOrchestrator({
         motion.scrollPos = THREE.MathUtils.lerp(motion.scrollPos, motion.snapTarget, stepLerp)
         motion.velocity = (motion.scrollPos - prevPos) / Math.max(dt, 0.008)
 
-        if (Math.abs(motion.snapTarget - motion.scrollPos) < 0.002) {
+        if (Math.abs(motion.snapTarget - motion.scrollPos) < 0.005) {
           motion.scrollPos = motion.snapTarget
           motion.velocity = 0
           motion.isStepping = false
@@ -906,15 +951,38 @@ function SceneOrchestrator({
                 isInteractive={canInteractCase}
                 isDiscInteractive={canInteractCase}
                 enableParallax={canInteractCase}
+                canClickSelect={viewMode === 'collection' && playbackPhase === 'idle'}
                 isOpen={isSelected ? isOpen : false}
                 isDiscRemoved={isSelected ? isDiscRemoved : false}
                 isDiscExtractedReady={isSelected ? isDiscExtractedReady : false}
                 discLaunchRef={isSelected ? discLaunchRef : undefined}
                 discScreenPosRef={isSelected ? discScreenPosRef : undefined}
                 onSelect={() => {
-                  if (viewMode === 'collection' && playbackPhase === 'idle') {
-                    onSelectEdition(idx)
+                  if (viewMode !== 'collection' || playbackPhase !== 'idle') return
+                  if (sideCasesRotateOnly) {
+                    const motion = collectionMotionRef.current
+                    const targetCongruent = nearestCongruent(motion.scrollPos, idx, editions.length)
+                    const isSteppingToThis =
+                      motion.isStepping &&
+                      wrapIndex(motion.snapTarget, editions.length) === idx
+                    const isActiveCentered =
+                      idx === activeIndex &&
+                      (isSteppingToThis ||
+                        (Math.abs(motion.scrollPos - targetCongruent) < 0.25 &&
+                          Math.abs(motion.velocity) < 0.45))
+
+                    if (!isActiveCentered) {
+                      motion.snapTarget = targetCongruent
+                      motion.isStepping = true
+                      motion.velocity = 0
+                      motion.reportedIndex = idx
+                      onActiveIndexChange(idx)
+                      return
+                    }
+                    motion.isStepping = false
+                    motion.velocity = 0
                   }
+                  onSelectEdition(idx)
                 }}
                 onToggleOpen={onToggleOpen}
                 onToggleDisc={onToggleDisc}
@@ -978,12 +1046,16 @@ export default function SteelBookStage({
   onActiveIndexChange,
   viewMode,
   playbackPhase = 'idle',
+  launchMode = 'disc',
+  sideCasesRotateOnly = false,
+  showOpenDiscPlayHint = false,
   onLaunchComplete,
   onReturnComplete,
   onSelectEdition,
   isOpen,
   isDiscRemoved,
   isDiscExtractedReady = false,
+  isCaseOpenedReady = false,
   onToggleOpen,
   onToggleDisc,
   onPlayDisc,
@@ -1068,8 +1140,12 @@ export default function SteelBookStage({
     motion.snapTarget = baseTarget + stepSignal.delta
     motion.isStepping = true
     motion.velocity = 0
-    motion.reportedIndex = wrapIndex(motion.snapTarget, editions.length)
-  }, [stepSignal, viewMode, editions.length])
+    const nextIdx = wrapIndex(motion.snapTarget, editions.length)
+    motion.reportedIndex = nextIdx
+    if (nextIdx !== activeIndex) {
+      onActiveIndexChange(nextIdx)
+    }
+  }, [stepSignal, viewMode, editions.length, activeIndex, onActiveIndexChange])
 
   const dragTrackRef = useRef({
     down: false,
@@ -1292,6 +1368,8 @@ export default function SteelBookStage({
               onActiveIndexChange={onActiveIndexChange}
               viewMode={viewMode}
               playbackPhase={playbackPhase}
+              launchMode={launchMode}
+              sideCasesRotateOnly={sideCasesRotateOnly}
               onLaunchComplete={onLaunchComplete}
               onReturnComplete={onReturnComplete}
               blackoutRef={blackoutRef}
@@ -1318,28 +1396,53 @@ export default function SteelBookStage({
           </Canvas>
         )}
 
-        {/* Minimal frameless white triangular play icon projected at the disc center */}
-        <div
-          ref={discScreenPosRef}
-          aria-hidden="true"
-          style={{ left: 0, top: 0 }}
-          className="pointer-events-none fixed z-20"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            className={`h-6 w-6 fill-[#F2F0E9] transition-all duration-200 ease-out ${
-              viewMode === 'inspect' &&
-              isDiscRemoved &&
-              isDiscExtractedReady &&
-              playbackPhase === 'idle' &&
-              (isCoarsePointer || isDiscHovered)
-                ? 'scale-100 opacity-95'
-                : 'scale-75 opacity-0'
-            }`}
-          >
-            <polygon points="7,4 20,12 7,20" />
-          </svg>
-        </div>
+        {/* Minimal frameless white triangular play icon (+ optional Play Video hint) projected at the disc center */}
+        {(() => {
+          const showOpenPlayOverlay =
+            showOpenDiscPlayHint &&
+            viewMode === 'inspect' &&
+            isOpen &&
+            !isDiscRemoved &&
+            isCaseOpenedReady &&
+            playbackPhase === 'idle'
+          const showExtractedPlayOverlay =
+            viewMode === 'inspect' &&
+            isDiscRemoved &&
+            isDiscExtractedReady &&
+            playbackPhase === 'idle' &&
+            (showOpenDiscPlayHint || isCoarsePointer || isDiscHovered)
+          const showOverlay = showOpenPlayOverlay || showExtractedPlayOverlay
+
+          return (
+            <div
+              ref={discScreenPosRef}
+              aria-hidden="true"
+              style={{ left: 0, top: 0 }}
+              className="pointer-events-none fixed z-20 flex flex-col items-center gap-1.5"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className={`h-6 w-6 fill-[#F2F0E9] drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] transition-all duration-200 ease-out ${
+                  showOverlay
+                    ? isDiscHovered
+                      ? 'scale-110 opacity-100'
+                      : 'scale-100 opacity-90'
+                    : 'scale-75 opacity-0'
+                }`}
+              >
+                <polygon points="7,4 20,12 7,20" />
+              </svg>
+
+              {showOpenDiscPlayHint && showOverlay && (
+                <span
+                  className="whitespace-nowrap font-manrope text-[11px] font-medium tracking-[0.04em] text-[#F1E9DA]/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)] transition-all duration-200"
+                >
+                  Play Video
+                </span>
+              )}
+            </div>
+          )
+        })()}
 
         {/* Cinematic blackout layer driven directly by GSAP during disc approach / return */}
         <div

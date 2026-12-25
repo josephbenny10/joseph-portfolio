@@ -475,6 +475,7 @@ export default function SteelBookPreview({ onNavigateHome }) {
       {/* Phase 3 Full-Viewport Cinematic Video Player (mounted only during playback) */}
       {playbackPhase === 'playing' && (
         <CinematicVideoPlayer
+          key={activeEdition.id}
           edition={activeEdition}
           onClose={handleClosePlayer}
           reducedMotion={reducedMotion}

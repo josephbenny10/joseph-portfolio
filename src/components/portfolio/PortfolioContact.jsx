@@ -5,10 +5,13 @@ import { profile } from '../../data/portfolioData'
 import Magnetic from '../Magnetic'
 import { VintageSectionBackdrop } from './FilmAtmosphere'
 
+const WEB3FORMS_ENDPOINT = 'https://api.web3forms.com/submit'
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 /**
  * Balanced two-column Contact section aligned to the 12 / 6 / 4 grid:
  * Left: GET IN TOUCH. + single availability indicator + direct email/Instagram
- * Right: Readable Manrope-labeled underline form with functional mailto draft fallback
+ * Right: Readable Manrope-labeled underline form powered by Web3Forms
  */
 export default function PortfolioContact({
   reducedMotion = false,
@@ -16,40 +19,113 @@ export default function PortfolioContact({
   texturesHidden = false,
 }) {
   const sectionRef = useRef(null)
+  const inFlightRef = useRef(false)
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     projectType: '',
     message: '',
+    botcheck: false,
   })
-  const [statusNotice, setStatusNotice] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [statusNotice, setStatusNotice] = useState({ type: '', text: '' })
 
   const handleChange = (field) => (e) => {
-    setStatusNotice('')
-    setFormData((prev) => ({ ...prev, [field]: e.target.value }))
+    const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value
+    if (statusNotice.text) setStatusNotice({ type: '', text: '' })
+    setFormData((prev) => ({ ...prev, [field]: value }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (inFlightRef.current || isSubmitting) return
+
+    // Silently drop automated honeypot submissions
+    if (formData.botcheck) return
+
     const name = formData.name.trim()
     const email = formData.email.trim()
     const projectType = formData.projectType.trim()
     const message = formData.message.trim()
 
     if (!name || !email || !message) {
-      setStatusNotice('Please enter your name, email, and message to open a prefilled draft.')
+      setStatusNotice({
+        type: 'error',
+        text: 'Please fill in your name, email, and message before sending.',
+      })
       return
     }
 
-    const subject = encodeURIComponent(
-      `[SEPH Inquiry] ${projectType || 'Editing Project'} — ${name}`
-    )
-    const body = encodeURIComponent(
-      `Name: ${name}\nEmail: ${email}\nProject Type: ${projectType || 'Not specified'}\n\n${message}`
-    )
+    if (!EMAIL_PATTERN.test(email)) {
+      setStatusNotice({
+        type: 'error',
+        text: 'Please enter a valid email address.',
+      })
+      return
+    }
 
-    setStatusNotice('Opening your email client with a prefilled draft…')
-    window.location.href = `mailto:${profile.email}?subject=${subject}&body=${body}`
+    const accessKey = (import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '').trim()
+    if (!accessKey) {
+      setStatusNotice({
+        type: 'error',
+        text: 'Contact form is not configured yet. Please add your Web3Forms access key.',
+      })
+      return
+    }
+
+    inFlightRef.current = true
+    setIsSubmitting(true)
+    setStatusNotice({ type: '', text: '' })
+
+    try {
+      const response = await fetch(WEB3FORMS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          access_key: accessKey,
+          subject: `[SEPH Inquiry] ${projectType || 'Editing Project'} — ${name}`,
+          from_name: name,
+          name,
+          email,
+          project_type: projectType || 'Not specified',
+          message,
+          botcheck: false,
+        }),
+      })
+
+      const result = await response.json().catch(() => null)
+
+      if (!response.ok || !result?.success) {
+        setStatusNotice({
+          type: 'error',
+          text: result?.message || 'Unable to send your message right now. Please try again.',
+        })
+        return
+      }
+
+      setFormData({
+        name: '',
+        email: '',
+        projectType: '',
+        message: '',
+        botcheck: false,
+      })
+      setStatusNotice({
+        type: 'success',
+        text: 'Message sent. I will get back to you soon.',
+      })
+    } catch {
+      setStatusNotice({
+        type: 'error',
+        text: 'Network error while sending your message. Please try again.',
+      })
+    } finally {
+      inFlightRef.current = false
+      setIsSubmitting(false)
+    }
   }
 
   const scrollToTop = () => {
@@ -116,6 +192,18 @@ export default function PortfolioContact({
           transition={{ duration: 0.65, delay: reducedMotion ? 0 : 0.07, ease: [0.16, 1, 0.3, 1] }}
           className="col-span-4 space-y-5 md:col-span-3 lg:col-span-7"
         >
+          {/* Honeypot spam protection */}
+          <input
+            type="checkbox"
+            name="botcheck"
+            tabIndex={-1}
+            autoComplete="off"
+            aria-hidden="true"
+            checked={formData.botcheck}
+            onChange={handleChange('botcheck')}
+            className="hidden"
+          />
+
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div>
               <label htmlFor="contact-name" className={labelClass}>
@@ -123,6 +211,7 @@ export default function PortfolioContact({
               </label>
               <input
                 id="contact-name"
+                name="name"
                 type="text"
                 required
                 placeholder="Your name"
@@ -138,6 +227,7 @@ export default function PortfolioContact({
               </label>
               <input
                 id="contact-email"
+                name="email"
                 type="email"
                 required
                 placeholder="you@example.com"
@@ -154,6 +244,7 @@ export default function PortfolioContact({
             </label>
             <input
               id="contact-project"
+              name="project_type"
               type="text"
               placeholder="Film edit, cinematic reel, or video editing"
               value={formData.projectType}
@@ -168,6 +259,7 @@ export default function PortfolioContact({
             </label>
             <textarea
               id="contact-message"
+              name="message"
               rows={3}
               required
               maxLength={1000}
@@ -178,9 +270,14 @@ export default function PortfolioContact({
             />
           </div>
 
-          {statusNotice && (
-            <p role="status" className="font-manrope text-sm text-[#F1E9DA]/85">
-              {statusNotice}
+          {statusNotice.text && (
+            <p
+              role={statusNotice.type === 'error' ? 'alert' : 'status'}
+              className={`font-manrope text-sm ${
+                statusNotice.type === 'success' ? 'text-[#F1E9DA]' : 'text-[#AAA397]'
+              }`}
+            >
+              {statusNotice.text}
             </p>
           )}
 
@@ -188,9 +285,10 @@ export default function PortfolioContact({
             <Magnetic strength={0.12} maxDistance={6}>
               <button
                 type="submit"
-                className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[#F1E9DA] px-8 py-3 font-manrope text-sm font-semibold text-[#100F0D] transition-colors duration-200 hover:bg-[#FFF8EB]"
+                disabled={isSubmitting}
+                className="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-[#F1E9DA] px-8 py-3 font-manrope text-sm font-semibold text-[#100F0D] transition-colors duration-200 hover:bg-[#FFF8EB] disabled:cursor-not-allowed disabled:opacity-70"
               >
-                Send Message
+                {isSubmitting ? 'Sending...' : 'Send Message'}
               </button>
             </Magnetic>
           </div>

@@ -20,6 +20,7 @@ export default function BluRayDisc({
   isCaseOpen,
   isRemoved,
   isDiscExtractedReady = false,
+  enableClosedHover = false,
   discLaunchRef,
   discScreenPosRef,
   onToggleRemove,
@@ -170,8 +171,8 @@ export default function BluRayDisc({
         spinGroupRef.current.rotation.z = 0
       }
 
-      // Project exact 3D disc center to 2D screen coordinates for the play icon overlay
-      if (isRemoved && isInteractive && discScreenPosRef?.current) {
+      // Project exact 3D disc center to 2D screen coordinates for the play icon / Play Video overlay
+      if ((isCaseOpen || isRemoved || enableClosedHover) && isInteractive && discScreenPosRef?.current) {
         const v = projVecRef.current
         spinGroupRef.current.getWorldPosition(v)
         v.project(state.camera)
@@ -275,9 +276,9 @@ export default function BluRayDisc({
       onPointerCancel={(e) => finishPointer(e, false)}
     >
       <group ref={spinGroupRef}>
-        {/* Invisible raycast stabilizer over center hole when extracted so hover/click on play center never flickers */}
-        {isRemoved && isInteractive && (
-          <mesh>
+        {/* Invisible raycast stabilizer above center hole & spindle hub (z=0.03 clears trayChamferRing at 0.017) */}
+        {(isCaseOpen || isRemoved) && isInteractive && (
+          <mesh position={[0, 0, 0.03]}>
             <circleGeometry args={[DISC_OUTER_RADIUS, 32]} />
             <meshBasicMaterial
               transparent

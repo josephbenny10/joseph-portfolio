@@ -38,6 +38,7 @@ export default function SteelBookCase({
   isInteractive = true,
   isDiscInteractive,
   enableParallax = true,
+  canClickSelect = false,
   isOpen = false,
   isDiscRemoved = false,
   isDiscExtractedReady = false,
@@ -68,6 +69,8 @@ export default function SteelBookCase({
 
   const [coverImage, setCoverImage] = useState(null)
   const [discImage, setDiscImage] = useState(null)
+  const [isCaseHovered, setIsCaseHovered] = useState(false)
+  const hoverFeedbackRef = useRef({ z: 0, rotY: 0 })
   const casePointerDown = useRef({ x: 0, y: 0, pointerId: null, active: false })
   const launchScratch = useRef({
     origin: new THREE.Vector3(),
@@ -77,6 +80,21 @@ export default function SteelBookCase({
     identityQuat: new THREE.Quaternion(),
     upVec: new THREE.Vector3(0, 1, 0),
   })
+
+  useEffect(() => {
+    const hoverable = (isInteractive && !isOpen) || canClickSelect
+    if (!hoverable) {
+      setIsCaseHovered(false)
+      return
+    }
+    if (isCaseHovered) {
+      document.body.style.cursor = 'pointer'
+      return () => {
+        document.body.style.cursor = 'auto'
+      }
+    }
+    return undefined
+  }, [isInteractive, isOpen, canClickSelect, isCaseHovered])
 
   const { geometries, materials: sharedMaterials, textures: sharedTextures } = resources
 
@@ -289,9 +307,16 @@ export default function SteelBookCase({
     const caseY = THREE.MathUtils.lerp(0, CASE_RECEDE_OFFSET[1], tFlight)
     const caseRotY = THREE.MathUtils.lerp(0, -0.1, tFlight)
 
+    const wantHoverFeedback = !reducedMotion && isCaseHovered && ((isInteractive && !isOpen) || canClickSelect)
+    const targetHoverZ = wantHoverFeedback ? 0.036 : 0
+    const targetHoverRotY = wantHoverFeedback ? -0.05 : 0
+    const hoverLerp = reducedMotion ? 1 : 1 - Math.exp(-12 * dt)
+    hoverFeedbackRef.current.z = THREE.MathUtils.lerp(hoverFeedbackRef.current.z, targetHoverZ, hoverLerp)
+    hoverFeedbackRef.current.rotY = THREE.MathUtils.lerp(hoverFeedbackRef.current.rotY, targetHoverRotY, hoverLerp)
+
     if (caseAssemblyRef.current) {
-      caseAssemblyRef.current.position.set(openCenterShift, caseY, caseZ)
-      caseAssemblyRef.current.rotation.y = caseRotY
+      caseAssemblyRef.current.position.set(openCenterShift, caseY, caseZ + hoverFeedbackRef.current.z)
+      caseAssemblyRef.current.rotation.y = caseRotY + hoverFeedbackRef.current.rotY
     }
 
     if (discCarrierRef.current) {
@@ -387,11 +412,25 @@ export default function SteelBookCase({
     }
   }
 
+  const handleCasePointerOver = (e) => {
+    if (!((isInteractive && !isOpen) || canClickSelect)) return
+    e.stopPropagation()
+    setIsCaseHovered(true)
+  }
+
+  const handleCasePointerOut = (e) => {
+    if (!isCaseHovered) return
+    e.stopPropagation()
+    setIsCaseHovered(false)
+  }
+
   return (
     <group ref={rootRef} name={`steelbook-${edition.id}`}>
       {/* SteelBook Case Assembly */}
       <group
         ref={caseAssemblyRef}
+        onPointerOver={handleCasePointerOver}
+        onPointerOut={handleCasePointerOut}
         onPointerDown={handleCasePointerDown}
         onPointerUp={handleCasePointerUp}
       >

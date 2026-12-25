@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowDown,
+  Play,
 } from 'lucide-react'
 import { STEELBOOKS } from '../data/steelbooks'
 import SteelBookStage from '../components/steelbook/SteelBookStage'
@@ -31,11 +32,14 @@ export default function PortfolioPreview() {
   const [stepSignal, setStepSignal] = useState({ seq: 0, delta: 0 })
   const [viewMode, setViewMode] = useState('collection') // 'collection' | 'entering' | 'inspect' | 'exiting'
   const [isOpen, setIsOpen] = useState(false)
+  const [isCaseOpenedReady, setIsCaseOpenedReady] = useState(false)
   const [isDiscRemoved, setIsDiscRemoved] = useState(false)
   const [isDiscExtractedReady, setIsDiscExtractedReady] = useState(false)
   const [playbackPhase, setPlaybackPhase] = useState('idle') // 'idle' | 'launching' | 'playing' | 'returning'
+  const [launchMode, setLaunchMode] = useState('disc') // 'disc' | 'direct'
   const [resetToken, setResetToken] = useState(0)
   const [reducedMotion, setReducedMotion] = useState(false)
+  const [isCoarsePointer, setIsCoarsePointer] = useState(false)
   const [showExploreHint, setShowExploreHint] = useState(true)
   const [isLowTier] = useState(() => detectInitialQualityTier() === 'low')
 
@@ -48,6 +52,7 @@ export default function PortfolioPreview() {
   const [isCollectionInView, setIsCollectionInView] = useState(true)
 
   const timersRef = useRef([])
+  const autoPlayPendingRef = useRef(false)
   const stateSnapshotRef = useRef({
     viewMode: 'collection',
     isOpen: false,
@@ -59,6 +64,7 @@ export default function PortfolioPreview() {
   const clearScheduledTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id))
     timersRef.current = []
+    autoPlayPendingRef.current = false
   }, [])
 
   useEffect(() => {
@@ -156,6 +162,39 @@ export default function PortfolioPreview() {
   }, [entranceComplete, showExploreHint])
 
   useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)')
+    const mqStrict = window.matchMedia('(hover: none) and (pointer: coarse)')
+    const updatePointer = () => {
+      setIsCoarsePointer(mqStrict.matches || mq.matches)
+    }
+    const onTouch = () => setIsCoarsePointer(true)
+    updatePointer()
+    mq.addEventListener('change', updatePointer)
+    mqStrict.addEventListener('change', updatePointer)
+    window.addEventListener('touchstart', onTouch, { passive: true, once: true })
+    return () => {
+      mq.removeEventListener('change', updatePointer)
+      mqStrict.removeEventListener('change', updatePointer)
+      window.removeEventListener('touchstart', onTouch)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (viewMode !== 'inspect' || !isOpen) {
+      setIsCaseOpenedReady(false)
+      return
+    }
+    if (reducedMotion) {
+      setIsCaseOpenedReady(true)
+      return
+    }
+    const id = window.setTimeout(() => {
+      setIsCaseOpenedReady(true)
+    }, 880)
+    return () => window.clearTimeout(id)
+  }, [viewMode, isOpen, reducedMotion])
+
+  useEffect(() => {
     if (viewMode !== 'inspect' || !isDiscRemoved) {
       setIsDiscExtractedReady(false)
       return
@@ -176,11 +215,14 @@ export default function PortfolioPreview() {
 
   const handleSelectEdition = useCallback(
     (index) => {
-      if (
-        stateSnapshotRef.current.viewMode !== 'collection' ||
-        stateSnapshotRef.current.playbackPhase !== 'idle'
-      ) {
-        return
+      const snap = stateSnapshotRef.current
+      if (snap.viewMode !== 'collection') return
+      if (snap.playbackPhase !== 'idle') {
+        if (snap.playbackPhase === 'returning' && launchMode === 'direct') {
+          setPlaybackPhase('idle')
+        } else {
+          return
+        }
       }
       clearScheduledTimers()
       setShowExploreHint(false)
@@ -195,7 +237,7 @@ export default function PortfolioPreview() {
       }, delay)
       timersRef.current.push(id)
     },
-    [clearScheduledTimers, reducedMotion]
+    [clearScheduledTimers, reducedMotion, launchMode]
   )
 
   const handleBackToCollection = useCallback(() => {
@@ -233,26 +275,73 @@ export default function PortfolioPreview() {
 
   const handleStep = useCallback(
     (delta) => {
-      if (viewMode !== 'collection' || playbackPhase !== 'idle') return
+      if (viewMode !== 'collection') return
+      if (playbackPhase !== 'idle') {
+        if (playbackPhase === 'returning' && launchMode === 'direct') {
+          setPlaybackPhase('idle')
+        } else {
+          return
+        }
+      }
       dismissHint()
       setStepSignal((prev) => ({ seq: prev.seq + 1, delta }))
       setActiveIndex(
         (prev) => (((prev + delta) % STEELBOOKS.length) + STEELBOOKS.length) % STEELBOOKS.length
       )
     },
-    [viewMode, playbackPhase, dismissHint]
+    [viewMode, playbackPhase, launchMode, dismissHint]
   )
 
   const handlePlayEdit = useCallback(() => {
     if (
       stateSnapshotRef.current.viewMode !== 'inspect' ||
       !stateSnapshotRef.current.isDiscRemoved ||
-      stateSnapshotRef.current.playbackPhase !== 'idle'
+      stateSnapshotRef.current.playbackPhase !== 'idle' ||
+      autoPlayPendingRef.current
     ) {
       return
     }
+    setLaunchMode('disc')
     setPlaybackPhase('launching')
   }, [])
+
+  // Clicking the disc inside an opened case extracts it and launches playback automatically
+  const handleDiscAutoPlay = useCallback(() => {
+    const snap = stateSnapshotRef.current
+    if (snap.viewMode !== 'inspect' || snap.playbackPhase !== 'idle' || autoPlayPendingRef.current) {
+      return
+    }
+    if (snap.isDiscRemoved) {
+      setLaunchMode('disc')
+      setPlaybackPhase('launching')
+      return
+    }
+    clearScheduledTimers()
+    autoPlayPendingRef.current = true
+    setIsDiscRemoved(true)
+    const extractWait = reducedMotion ? 0 : 880
+    const id = window.setTimeout(() => {
+      autoPlayPendingRef.current = false
+      const latest = stateSnapshotRef.current
+      if (latest.viewMode === 'inspect' && latest.playbackPhase === 'idle') {
+        setLaunchMode('disc')
+        setPlaybackPhase('launching')
+      }
+    }, extractWait)
+    timersRef.current.push(id)
+  }, [clearScheduledTimers, reducedMotion])
+
+  // "Watch Now" bypasses inspection and plays the active edition directly
+  const handleWatchNow = useCallback(() => {
+    const snap = stateSnapshotRef.current
+    if (snap.viewMode !== 'collection' || snap.playbackPhase !== 'idle' || autoPlayPendingRef.current) {
+      return
+    }
+    clearScheduledTimers()
+    setShowExploreHint(false)
+    setLaunchMode('direct')
+    setPlaybackPhase('launching')
+  }, [clearScheduledTimers])
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -298,7 +387,7 @@ export default function PortfolioPreview() {
   ])
 
   const handleToggleOpen = useCallback(() => {
-    if (viewMode !== 'inspect' || playbackPhase !== 'idle') return
+    if (viewMode !== 'inspect' || playbackPhase !== 'idle' || autoPlayPendingRef.current) return
     if (isOpen && isDiscRemoved) {
       setIsDiscRemoved(false)
       setIsOpen(false)
@@ -308,7 +397,7 @@ export default function PortfolioPreview() {
   }, [viewMode, playbackPhase, isOpen, isDiscRemoved])
 
   const handleToggleDisc = useCallback(() => {
-    if (viewMode !== 'inspect' || playbackPhase !== 'idle') return
+    if (viewMode !== 'inspect' || playbackPhase !== 'idle' || autoPlayPendingRef.current) return
     if (!isOpen) {
       setIsOpen(true)
       setIsDiscRemoved(true)
@@ -319,15 +408,20 @@ export default function PortfolioPreview() {
 
   const handleResetView = useCallback(() => {
     if (viewMode !== 'inspect' || playbackPhase !== 'idle') return
+    clearScheduledTimers()
     setIsDiscRemoved(false)
     setIsOpen(false)
     setResetToken((n) => n + 1)
-  }, [viewMode, playbackPhase])
+  }, [viewMode, playbackPhase, clearScheduledTimers])
 
   const handleLaunchComplete = useCallback(() => setPlaybackPhase('playing'), [])
-  const handleClosePlayer = useCallback(() => setPlaybackPhase('returning'), [])
+  const handleClosePlayer = useCallback(() => {
+    clearScheduledTimers()
+    setPlaybackPhase('returning')
+  }, [clearScheduledTimers])
   const handlePlayDirect = useCallback((index) => {
     if (typeof index === 'number') setActiveIndex(index)
+    setLaunchMode('direct')
     setPlaybackPhase('playing')
   }, [])
   const handleReturnComplete = useCallback(() => setPlaybackPhase('idle'), [])
@@ -415,10 +509,10 @@ export default function PortfolioPreview() {
   }, [reducedMotion, isCollectionUI, playbackPhase, isCollectionInView])
 
   const inspectHintText = isDiscRemoved
-    ? 'Drag disc to inspect · Tap or click disc to play'
+    ? `${isCoarsePointer ? 'Tap' : 'Click'} disc to play · Drag to rotate`
     : isOpen
-      ? 'Tap disc to remove · Drag to orbit · Tap case to close'
-      : 'Drag to inspect · Tap case to open'
+      ? `${isCoarsePointer ? 'Tap' : 'Click'} disc to play · Drag to orbit`
+      : null
 
   return (
     <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#100F0D] font-manrope text-[#F1E9DA] selection:bg-[#F1E9DA] selection:text-[#100F0D]">
@@ -487,14 +581,18 @@ export default function PortfolioPreview() {
               onActiveIndexChange={setActiveIndex}
               viewMode={viewMode}
               playbackPhase={playbackPhase}
+              launchMode={launchMode}
+              sideCasesRotateOnly
+              showOpenDiscPlayHint
               onLaunchComplete={handleLaunchComplete}
               onReturnComplete={handleReturnComplete}
               onSelectEdition={handleSelectEdition}
               isOpen={isOpen}
               isDiscRemoved={isDiscRemoved}
               isDiscExtractedReady={isDiscExtractedReady}
+              isCaseOpenedReady={isCaseOpenedReady}
               onToggleOpen={handleToggleOpen}
-              onToggleDisc={handleToggleDisc}
+              onToggleDisc={handleDiscAutoPlay}
               onPlayDisc={handlePlayEdit}
               onPlayDirect={handlePlayDirect}
               onUserExplore={dismissHint}
@@ -529,10 +627,6 @@ export default function PortfolioPreview() {
           >
             <h1 className="relative inline-block font-wosker text-[clamp(3.75rem,11vw,8.75rem)] uppercase leading-[0.88] tracking-[-0.02em] text-[#F1E9DA] select-none">
               SEPH
-              <span
-                className="pointer-events-none absolute left-full bottom-[0.06em] ml-1.5 inline-block h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-[#AAA397]"
-                aria-hidden="true"
-              />
             </h1>
           </div>
 
@@ -542,12 +636,10 @@ export default function PortfolioPreview() {
               <button
                 type="button"
                 onClick={handleBackToCollection}
-                className="pointer-events-auto inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#393632] bg-[#100F0D]/88 px-4 py-2 font-manrope text-[13px] font-medium text-[#F1E9DA] transition-colors hover:border-[#AAA397] hover:text-[#FFF8EB]"
+                className="pointer-events-auto inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#393632] bg-[#100F0D]/90 px-4 py-2 font-manrope text-[13px] font-medium text-[#F1E9DA] transition-all duration-200 hover:border-[#AAA397] hover:text-[#FFF8EB]"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-[#F1E9DA]" />
-                <span>
-                  Back<span className="hidden min-[390px]:inline"> to Collection</span>
-                </span>
+                <span>Back</span>
               </button>
 
               <div className="flex min-w-0 items-center gap-2 text-right font-plex text-xs tracking-[0.08em] text-[#F1E9DA]/85">
@@ -567,12 +659,8 @@ export default function PortfolioPreview() {
           >
             {isCollectionUI && (
               <>
-                <p
-                  className={`mb-2 font-manrope text-xs text-[#AAA397] transition-opacity duration-500 ${
-                    showExploreHint ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  Drag to explore
+                <p className="mb-2 font-manrope text-xs tracking-[0.02em] text-[#AAA397] transition-opacity duration-200">
+                  {isCoarsePointer ? 'Tap to Explore' : 'Click to Explore'}
                 </p>
 
                 <div className="pointer-events-auto grid w-full max-w-md grid-cols-[44px_minmax(0,1fr)_44px] items-center justify-items-center gap-3 sm:gap-6">
@@ -580,7 +668,7 @@ export default function PortfolioPreview() {
                     type="button"
                     onClick={() => handleStep(-1)}
                     aria-label="Previous SteelBook"
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#393632] bg-[#100F0D]/85 text-[#F1E9DA] transition-colors hover:border-[#FFF8EB] hover:text-[#FFF8EB]"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#393632] bg-[#100F0D]/85 text-[#F1E9DA] transition-colors duration-200 hover:border-[#FFF8EB] hover:text-[#FFF8EB]"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -590,7 +678,7 @@ export default function PortfolioPreview() {
                     onClick={() => handleSelectEdition(activeIndex)}
                     className="group flex min-h-[44px] w-full max-w-[220px] flex-col items-center justify-center gap-[7px] text-center sm:max-w-[290px]"
                   >
-                    <span className="inline-block max-w-full truncate font-archivo text-base uppercase leading-[1.1] tracking-[-0.02em] text-[#F1E9DA] transition-colors group-hover:text-[#FFF8EB] sm:text-xl">
+                    <span className="inline-block max-w-full truncate font-archivo text-base uppercase leading-[1.1] tracking-[-0.02em] text-[#F1E9DA] transition-colors duration-200 group-hover:text-[#FFF8EB] sm:text-xl">
                       {activeEdition.title}
                     </span>
                     <span className="inline-block max-w-full truncate font-manrope text-xs font-medium leading-[1.2] text-[#AAA397]">
@@ -602,14 +690,24 @@ export default function PortfolioPreview() {
                     type="button"
                     onClick={() => handleStep(1)}
                     aria-label="Next SteelBook"
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#393632] bg-[#100F0D]/85 text-[#F1E9DA] transition-colors hover:border-[#FFF8EB] hover:text-[#FFF8EB]"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#393632] bg-[#100F0D]/85 text-[#F1E9DA] transition-colors duration-200 hover:border-[#FFF8EB] hover:text-[#FFF8EB]"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
 
+                {/* Minimal Watch Now action bypassing inspection */}
+                <button
+                  type="button"
+                  onClick={handleWatchNow}
+                  className="pointer-events-auto mt-2.5 inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center gap-1.5 rounded-full border border-[#393632] bg-[#100F0D]/80 px-4 py-1.5 font-manrope text-xs font-medium tracking-[0.02em] text-[#F1E9DA] transition-all duration-200 hover:border-[#AAA397] hover:bg-[#100F0D] hover:text-[#FFF8EB]"
+                >
+                  <Play className="h-3 w-3 shrink-0 fill-current" />
+                  <span>Watch Now</span>
+                </button>
+
                 {/* Bottom edge metadata row: Video Editor | Scroll ↓ | 01 / 03 */}
-                <div className="mt-5 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs text-[#AAA397]">
+                <div className="mt-3.5 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs text-[#AAA397]">
                   <span className="inline-flex items-center gap-1.5 justify-self-start whitespace-nowrap font-plex tracking-[0.06em] uppercase sm:gap-2 sm:tracking-[0.08em]">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F1E9DA]" aria-hidden="true" />
                     <span>Video Editor</span>
@@ -636,60 +734,74 @@ export default function PortfolioPreview() {
 
             {viewMode === 'inspect' && (
               <>
-                {isDiscExtractedReady && !hideStudioChrome && (
+                {(isOpen || isDiscExtractedReady) && !hideStudioChrome && (
                   <button
                     type="button"
-                    onClick={handlePlayEdit}
+                    onClick={handleDiscAutoPlay}
                     className="sr-only focus:not-sr-only focus:pointer-events-auto focus:rounded-full focus:border focus:border-[#AAA397] focus:bg-[#100F0D] focus:px-4 focus:py-1.5 focus:font-manrope focus:text-xs focus:font-medium focus:text-[#F1E9DA]"
                   >
                     Play {activeEdition.title} Edit
                   </button>
                 )}
 
-                <p className="max-w-full px-2 text-center font-manrope text-xs text-[#AAA397]">
-                  {inspectHintText}
-                </p>
-
-                <div
-                  className={`flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#393632] bg-[#100F0D]/90 p-1 sm:gap-1.5 sm:rounded-full sm:p-1.5 ${
-                    hideStudioChrome ? 'pointer-events-none' : 'pointer-events-auto'
-                  }`}
-                >
+                {!isOpen ? (
                   <button
                     type="button"
                     onClick={handleToggleOpen}
                     disabled={hideStudioChrome}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#F1E9DA] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
+                    className="pointer-events-auto inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#393632] bg-[#100F0D]/90 px-5 py-2 font-manrope text-xs sm:text-[13px] font-medium text-[#F1E9DA] transition-all duration-200 hover:border-[#AAA397] hover:text-[#FFF8EB]"
                   >
                     <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#F1E9DA]" />
-                    <span>{isOpen ? 'Close Case' : 'Open Case'}</span>
+                    <span>Open Case</span>
                   </button>
+                ) : (
+                  <>
+                    <p className="mb-2 max-w-full px-2 text-center font-manrope text-xs text-[#AAA397] transition-opacity duration-200">
+                      {inspectHintText}
+                    </p>
 
-                  <span className="hidden h-4 w-px bg-[#393632] sm:block" aria-hidden="true" />
+                    <div
+                      className={`flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#393632] bg-[#100F0D]/90 p-1 sm:gap-1.5 sm:rounded-full sm:p-1.5 ${
+                        hideStudioChrome ? 'pointer-events-none' : 'pointer-events-auto'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={handleToggleOpen}
+                        disabled={hideStudioChrome}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#F1E9DA] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#F1E9DA]" />
+                        <span>Close Case</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={handleToggleDisc}
-                    disabled={hideStudioChrome}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#F1E9DA] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
-                  >
-                    <Disc className="h-3.5 w-3.5 shrink-0 text-[#F1E9DA]" />
-                    <span>{isDiscRemoved ? 'Return Disc' : 'Remove Disc'}</span>
-                  </button>
+                      <span className="hidden h-4 w-px bg-[#393632] sm:block" aria-hidden="true" />
 
-                  <span className="hidden h-4 w-px bg-[#393632] sm:block" aria-hidden="true" />
+                      <button
+                        type="button"
+                        onClick={handleToggleDisc}
+                        disabled={hideStudioChrome}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#F1E9DA] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
+                      >
+                        <Disc className="h-3.5 w-3.5 shrink-0 text-[#F1E9DA]" />
+                        <span>{isDiscRemoved ? 'Return Disc' : 'Remove Disc'}</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={handleResetView}
-                    disabled={hideStudioChrome}
-                    aria-label="Reset camera and case view"
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#AAA397] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                    <span>Reset View</span>
-                  </button>
-                </div>
+                      <span className="hidden h-4 w-px bg-[#393632] sm:block" aria-hidden="true" />
+
+                      <button
+                        type="button"
+                        onClick={handleResetView}
+                        disabled={hideStudioChrome}
+                        aria-label="Reset camera and case view"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 py-2 font-manrope text-xs sm:px-4 sm:text-[13px] font-medium text-[#AAA397] transition-colors hover:bg-[#F1E9DA]/12 hover:text-[#FFF8EB]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                        <span>Reset View</span>
+                      </button>
+                    </div>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -720,6 +832,7 @@ export default function PortfolioPreview() {
       {/* Full-Viewport Cinematic Video Player (preserves clean #080808 black background) */}
       {playbackPhase === 'playing' && (
         <CinematicVideoPlayer
+          key={activeEdition.id}
           edition={activeEdition}
           onClose={handleClosePlayer}
           reducedMotion={reducedMotion}

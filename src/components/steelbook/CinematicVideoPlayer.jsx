@@ -324,8 +324,10 @@ export default function CinematicVideoPlayer({
         })
         .catch((err) => {
           setIsPlaying(false)
+          // Ignore AbortError from React StrictMode unmount/remount or source switch;
+          // preserve loading state until metadata/canplay arrives.
+          if (err?.name === 'AbortError') return
           setIsLoading(false)
-          // Ignore AbortError from StrictMode unmount/remount cycle; show manual fallback on policy block
           if (err?.name === 'NotAllowedError') {
             setAutoplayBlocked(true)
           }
